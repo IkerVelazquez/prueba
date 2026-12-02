@@ -134,12 +134,10 @@
         const maxCameraPitch = 0.7;
         let cameraYaw = 0;
         let cameraPitch = 0;
-        let xrRigYaw = 0;
-        let xrTurnCooldown = 0;
         let xrRunning = false;
         let xrMovementX = 0;
         let xrMovementY = 0;
-        const xrInputStates = new WeakMap();
+        const xrStick = new THREE.Vector2();
         let cameraShakeElapsed = 0;
         let lastCameraShakeAnimation = null;
         let mouseDragging = false;
@@ -233,7 +231,7 @@
                 ['Moverte en VR', 'Joystick izquierdo'],
                 ['Correr en VR', 'Pulsar joystick izquierdo'],
                 ['Atacar en VR', 'Gatillo; agarre para encadenar golpe'],
-                ['Girar en VR', 'Joystick derecho']
+                ['Visión en VR', 'La cámara sigue la cabeza']
             ]) {
                 const row = document.createElement('div');
                 row.textContent = `${label}: ${keys}`;
@@ -281,14 +279,7 @@
 
             loader = new FBXLoader(manager);
             manager.onLoad = () => {
-                gameplayReady = true;
-                if (policeSpawnDelayStarted) return;
-
-                policeSpawnDelayStarted = true;
-                window.setTimeout(() => {
-                    policeSpawnDelayElapsed = true;
-                    spawnPoliceOfficers();
-                }, 5000);
+                spawnPoliceOfficers();
             };
             loadModel();
             loadStreetScenario();
@@ -363,11 +354,18 @@
                 controller.addEventListener('disconnected', () => {
                     controller.visible = false;
                 });
+                controller.addEventListener('selectstart', () => {
+                    unlockBreathingSound();
+                    requestAttack();
+                });
+                controller.addEventListener('squeezestart', () => {
+                    unlockBreathingSound();
+                    requestAttack();
+                });
                 scene.add(controller);
             }
 
             renderer.xr.addEventListener('sessionstart', () => {
-                xrRigYaw = cameraYaw;
                 camera.zoom = 1;
                 camera.updateProjectionMatrix();
                 if (playerVisual) playerVisual.visible = false;
@@ -1001,7 +999,21 @@
             playerAnchor.position.copy(spawnPosition);
             playerAnchor.visible = true;
             playerSpawned = true;
+            updateGameplayReady();
             unlockBreathingSound();
+        }
+
+        function updateGameplayReady() {
+            if (gameplayReady || !object || !playerSpawned || !actions.idle) return;
+
+            gameplayReady = true;
+            if (policeSpawnDelayStarted) return;
+
+            policeSpawnDelayStarted = true;
+            window.setTimeout(() => {
+                policeSpawnDelayElapsed = true;
+                spawnPoliceOfficers();
+            }, 5000);
         }
 
         function findSafeSpawn(targetX, targetZ) {
@@ -1217,6 +1229,7 @@
                 action.clampWhenFinished = isOneShot;
 
                 actions[anim.name] = action;
+                updateGameplayReady();
 
                 if (anim.name === 'idle') playAnimation('idle');
                 if (anim.name === 'Attack1' && attack1Requested) startAttack('Attack1');
@@ -1313,32 +1326,34 @@
             timer.update();
 
             const delta = timer.getDelta();
-            if (renderer.xr.isPresenting) updateXRInput(delta);
+            if (renderer.xr.isPresenting) updateXRInput();
 
             if (toxicFogMaterial) toxicFogMaterial.uniforms.uTime.value += delta;
             if (mixer) mixer.update(delta);
             if (object) object.position.copy(modelRestPosition);
 
-            if (object && playerSpawned && gameplayReady) {
-                if (!isPlayerDead && !isAttackInProgress()) {
-                    const direction = getMovementDirection();
+            if (object && playerSpawned) {
+                if (gameplayReady) {
+                    if (!isPlayerDead && !isAttackInProgress()) {
+                        const direction = getMovementDirection();
 
-                    if (direction.lengthSq() > 0) {
-                        direction.normalize();
-                        const running = renderer.xr.isPresenting
-                            ? xrRunning
-                            : pressedKeys.has('shift');
-                        manualAnimation = false;
-                        movePlayer(direction, (running ? runSpeed : walkSpeed) * delta);
-                        targetRotation.setFromAxisAngle(upAxis, Math.atan2(direction.x, direction.z));
-                        playerAnchor.quaternion.rotateTowards(targetRotation, turnSpeed * delta);
-                        playAnimation(running ? 'Run' : 'Mutant_Walking');
-                    } else if (!manualAnimation) {
-                        playAnimation('idle');
+                        if (direction.lengthSq() > 0) {
+                            direction.normalize();
+                            const running = renderer.xr.isPresenting
+                                ? xrRunning
+                                : pressedKeys.has('shift');
+                            manualAnimation = false;
+                            movePlayer(direction, (running ? runSpeed : walkSpeed) * delta);
+                            targetRotation.setFromAxisAngle(upAxis, Math.atan2(direction.x, direction.z));
+                            playerAnchor.quaternion.rotateTowards(targetRotation, turnSpeed * delta);
+                            playAnimation(running ? 'Run' : 'Mutant_Walking');
+                        } else if (!manualAnimation) {
+                            playAnimation('idle');
+                        }
                     }
-                }
 
-                if (!isPlayerDead) updatePlayerMeleeAttacks();
+                    if (!isPlayerDead) updatePlayerMeleeAttacks();
+                }
                 updateFollowCamera(delta);
             }
 
@@ -1998,7 +2013,7 @@
         function updateFollowCamera(delta) {
             cameraRig.position.copy(playerAnchor.position);
             if (renderer.xr.isPresenting) {
-                cameraRig.rotation.set(0, xrRigYaw, 0, 'YXZ');
+                cameraRig.rotation.set(0, 0, 0, 'YXZ');
                 cameraMotion.position.set(0, 0, 0);
                 cameraMotion.rotation.set(0, 0, 0);
                 camera.position.set(0, modelSize.y * 0.88, 0);
@@ -2098,7 +2113,7 @@
                 renderer.xr.getCamera(camera).getWorldDirection(cameraForward);
                 cameraForward.y = 0;
                 if (cameraForward.lengthSq() < 0.0001) {
-                    cameraForward.set(Math.sin(xrRigYaw), 0, -Math.cos(xrRigYaw));
+                    cameraForward.set(0, 0, -1).applyQuaternion(cameraRig.quaternion);
                 } else {
                     cameraForward.normalize();
                 }
@@ -2119,48 +2134,49 @@
             return direction;
         }
 
-        function updateXRInput(delta) {
+        function updateXRInput() {
             xrMovementX = 0;
             xrMovementY = 0;
             xrRunning = false;
-            xrTurnCooldown = Math.max(0, xrTurnCooldown - delta);
             const session = renderer.xr.getSession();
             if (!session) return;
 
-            let turnInput = 0;
             for (const source of session.inputSources) {
                 const gamepad = source.gamepad;
-                if (!gamepad) continue;
+                if (!gamepad || source.handedness !== 'left') continue;
 
-                let state = xrInputStates.get(source);
-                if (!state) {
-                    state = { trigger: false, grip: false };
-                    xrInputStates.set(source, state);
-                }
+                readXRThumbstick(gamepad, xrStick);
+                xrMovementX = xrStick.x;
+                xrMovementY = xrStick.y;
+                xrRunning = Boolean(gamepad.buttons[3] && gamepad.buttons[3].pressed);
+            }
+        }
 
-                const triggerPressed = Boolean(gamepad.buttons[0] && gamepad.buttons[0].pressed);
-                const gripPressed = Boolean(gamepad.buttons[1] && gamepad.buttons[1].pressed);
-                if (triggerPressed && !state.trigger) requestAttack();
-                if (gripPressed && !state.grip) requestAttack();
-                state.trigger = triggerPressed;
-                state.grip = gripPressed;
+        function readXRThumbstick(gamepad, target) {
+            const axes = gamepad.axes;
+            let selectedX = 0;
+            let selectedY = 0;
+            let largestMagnitude = 0;
 
-                const stickOffset = gamepad.axes.length >= 4 ? 2 : 0;
-                const stickX = gamepad.axes[stickOffset] || 0;
-                const stickY = gamepad.axes[stickOffset + 1] || 0;
-                if (source.handedness === 'left') {
-                    xrMovementX = Math.abs(stickX) > 0.15 ? stickX : 0;
-                    xrMovementY = Math.abs(stickY) > 0.15 ? stickY : 0;
-                    xrRunning = Boolean(gamepad.buttons[3] && gamepad.buttons[3].pressed);
-                } else if (source.handedness === 'right') {
-                    turnInput = Math.abs(stickX) > 0.65 ? stickX : 0;
+            for (let index = 0; index + 1 < axes.length; index += 2) {
+                const x = axes[index] || 0;
+                const y = axes[index + 1] || 0;
+                const magnitude = Math.hypot(x, y);
+                if (magnitude > largestMagnitude) {
+                    largestMagnitude = magnitude;
+                    selectedX = x;
+                    selectedY = y;
                 }
             }
 
-            if (turnInput !== 0 && xrTurnCooldown === 0) {
-                xrRigYaw -= Math.sign(turnInput) * Math.PI / 4;
-                xrTurnCooldown = 0.35;
-            }
+            const deadzone = 0.18;
+            if (largestMagnitude <= deadzone) return target.set(0, 0);
+
+            const strength = Math.min(1, (largestMagnitude - deadzone) / (1 - deadzone));
+            return target.set(
+                selectedX / largestMagnitude * strength,
+                selectedY / largestMagnitude * strength
+            );
         }
 
         const movementKeys = new Set(['w', 'a', 's', 'd']);
