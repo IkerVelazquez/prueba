@@ -33,7 +33,7 @@
             return sound;
         });
 
-        let camera, cameraRig, cameraMotion, playerAnchor, scene, renderer, stats, object, loader, guiMorphsFolder;
+        let camera, cameraRig, cameraMotion, playerAnchor, playerVisual, scene, renderer, stats, object, loader, guiMorphsFolder;
         let streetRoot, streetBounds, streetSceneBounds, toxicFogMaterial;
         let policeTemplate;
         let policeRifleTemplate;
@@ -134,6 +134,12 @@
         const maxCameraPitch = 0.7;
         let cameraYaw = 0;
         let cameraPitch = 0;
+        let xrRigYaw = 0;
+        let xrTurnCooldown = 0;
+        let xrRunning = false;
+        let xrMovementX = 0;
+        let xrMovementY = 0;
+        const xrInputStates = new WeakMap();
         let cameraShakeElapsed = 0;
         let lastCameraShakeAnimation = null;
         let mouseDragging = false;
@@ -223,13 +229,24 @@
             for (const [label, keys] of [
                 ['Moverte', 'W · A · S · D'],
                 ['Correr', 'Shift'],
-                ['Pegar', 'K']
+                ['Pegar', 'K'],
+                ['Moverte en VR', 'Joystick izquierdo'],
+                ['Correr en VR', 'Pulsar joystick izquierdo'],
+                ['Atacar en VR', 'Gatillo; agarre para encadenar golpe'],
+                ['Girar en VR', 'Joystick derecho']
             ]) {
                 const row = document.createElement('div');
                 row.textContent = `${label}: ${keys}`;
                 controlsPanel.appendChild(row);
             }
             document.body.appendChild(controlsPanel);
+
+            const vrButton = document.createElement('button');
+            vrButton.id = 'vr-button';
+            vrButton.type = 'button';
+            vrButton.textContent = 'Comprobando VR...';
+            vrButton.disabled = true;
+            document.body.appendChild(vrButton);
 
             camera = new THREE.PerspectiveCamera(61, window.innerWidth / window.innerHeight, 1, 2000);
             camera.zoom = 3;
@@ -281,8 +298,12 @@
             renderer.setSize(window.innerWidth, window.innerHeight);
             renderer.setAnimationLoop(animate);
             renderer.shadowMap.enabled = true;
+            renderer.xr.enabled = true;
+            renderer.xr.setReferenceSpaceType('local-floor');
             container.appendChild(renderer.domElement);
             cameraRig.rotation.order = 'YXZ';
+            createXRControllers();
+            setupVRButton(vrButton);
 
             renderer.domElement.addEventListener('pointerdown', (event) => {
                 if (event.button !== 0) return;
@@ -322,6 +343,83 @@
 
         }
 
+        function createXRControllers() {
+            for (let index = 0; index < 2; index++) {
+                const controller = renderer.xr.getController(index);
+                const ray = new THREE.Line(
+                    new THREE.BufferGeometry().setFromPoints([
+                        new THREE.Vector3(0, 0, 0),
+                        new THREE.Vector3(0, 0, -1)
+                    ]),
+                    new THREE.LineBasicMaterial({ color: 0x62bdff })
+                );
+                ray.scale.z = 3;
+                controller.add(ray);
+                controller.visible = false;
+                controller.addEventListener('connected', (event) => {
+                    controller.userData.handedness = event.data.handedness;
+                    controller.visible = true;
+                });
+                controller.addEventListener('disconnected', () => {
+                    controller.visible = false;
+                });
+                scene.add(controller);
+            }
+
+            renderer.xr.addEventListener('sessionstart', () => {
+                xrRigYaw = cameraYaw;
+                camera.zoom = 1;
+                camera.updateProjectionMatrix();
+                if (playerVisual) playerVisual.visible = false;
+            });
+            renderer.xr.addEventListener('sessionend', () => {
+                xrMovementX = 0;
+                xrMovementY = 0;
+                xrRunning = false;
+                pressedKeys.clear();
+                camera.zoom = 3;
+                camera.updateProjectionMatrix();
+                if (playerVisual) playerVisual.visible = true;
+            });
+        }
+
+        function setupVRButton(button) {
+            if (!navigator.xr) {
+                button.textContent = 'VR no disponible en este navegador';
+                return;
+            }
+
+            navigator.xr.isSessionSupported('immersive-vr').then((supported) => {
+                button.disabled = !supported;
+                button.textContent = supported ? 'Entrar en VR' : 'Se requiere un visor VR';
+            }).catch((error) => {
+                button.textContent = 'No se pudo comprobar VR';
+                console.error('Could not check WebXR support:', error);
+            });
+
+            button.addEventListener('click', async () => {
+                button.disabled = true;
+                try {
+                    if (renderer.xr.isPresenting) {
+                        await renderer.xr.getSession().end();
+                    } else {
+                        unlockBreathingSound();
+                        const session = await navigator.xr.requestSession('immersive-vr', {
+                            optionalFeatures: ['local-floor', 'bounded-floor']
+                        });
+                        await renderer.xr.setSession(session);
+                    }
+                } catch (error) {
+                    button.textContent = 'No se pudo iniciar VR';
+                    console.error('Could not start the WebXR session:', error);
+                } finally {
+                    button.disabled = false;
+                    if (renderer.xr.isPresenting) button.textContent = 'Salir de VR';
+                    else if (!button.textContent.startsWith('No se pudo')) button.textContent = 'Entrar en VR';
+                }
+            });
+        }
+
         function loadModel() {
         loader.load('./assets/models/fbx/Mutant.fbx', function (fbx) {
 
@@ -346,10 +444,11 @@
             }
             playerAnchor = new THREE.Group();
             playerAnchor.visible = false;
-            const modelVisual = new THREE.Group();
-            modelVisual.scale.setScalar(modelScale);
-            modelVisual.add(object);
-            playerAnchor.add(modelVisual);
+            playerVisual = new THREE.Group();
+            playerVisual.scale.setScalar(modelScale);
+            playerVisual.visible = !renderer.xr.isPresenting;
+            playerVisual.add(object);
+            playerAnchor.add(playerVisual);
             scene.add(playerAnchor);
             mixer = new THREE.AnimationMixer(object);
             mixer.addEventListener('finished', onAnimationFinished);
@@ -1214,6 +1313,7 @@
             timer.update();
 
             const delta = timer.getDelta();
+            if (renderer.xr.isPresenting) updateXRInput(delta);
 
             if (toxicFogMaterial) toxicFogMaterial.uniforms.uTime.value += delta;
             if (mixer) mixer.update(delta);
@@ -1225,7 +1325,9 @@
 
                     if (direction.lengthSq() > 0) {
                         direction.normalize();
-                        const running = pressedKeys.has('shift');
+                        const running = renderer.xr.isPresenting
+                            ? xrRunning
+                            : pressedKeys.has('shift');
                         manualAnimation = false;
                         movePlayer(direction, (running ? runSpeed : walkSpeed) * delta);
                         targetRotation.setFromAxisAngle(upAxis, Math.atan2(direction.x, direction.z));
@@ -1895,6 +1997,14 @@
 
         function updateFollowCamera(delta) {
             cameraRig.position.copy(playerAnchor.position);
+            if (renderer.xr.isPresenting) {
+                cameraRig.rotation.set(0, xrRigYaw, 0, 'YXZ');
+                cameraMotion.position.set(0, 0, 0);
+                cameraMotion.rotation.set(0, 0, 0);
+                camera.position.set(0, modelSize.y * 0.88, 0);
+                return;
+            }
+
             cameraRig.rotation.set(cameraPitch, cameraYaw, 0, 'YXZ');
 
             const isWalking = activeAnimationName === 'Mutant_Walking';
@@ -1984,6 +2094,19 @@
 
 
         function getMovementDirection() {
+            if (renderer.xr.isPresenting) {
+                renderer.xr.getCamera(camera).getWorldDirection(cameraForward);
+                cameraForward.y = 0;
+                if (cameraForward.lengthSq() < 0.0001) {
+                    cameraForward.set(Math.sin(xrRigYaw), 0, -Math.cos(xrRigYaw));
+                } else {
+                    cameraForward.normalize();
+                }
+                cameraRight.set(-cameraForward.z, 0, cameraForward.x);
+                return cameraForward.multiplyScalar(-xrMovementY)
+                    .addScaledVector(cameraRight, xrMovementX);
+            }
+
             const forwardInput = Number(pressedKeys.has('w')) - Number(pressedKeys.has('s'));
             const rightInput = Number(pressedKeys.has('d')) - Number(pressedKeys.has('a'));
             const direction = new THREE.Vector3();
@@ -1994,6 +2117,50 @@
             direction.addScaledVector(cameraRight, rightInput);
 
             return direction;
+        }
+
+        function updateXRInput(delta) {
+            xrMovementX = 0;
+            xrMovementY = 0;
+            xrRunning = false;
+            xrTurnCooldown = Math.max(0, xrTurnCooldown - delta);
+            const session = renderer.xr.getSession();
+            if (!session) return;
+
+            let turnInput = 0;
+            for (const source of session.inputSources) {
+                const gamepad = source.gamepad;
+                if (!gamepad) continue;
+
+                let state = xrInputStates.get(source);
+                if (!state) {
+                    state = { trigger: false, grip: false };
+                    xrInputStates.set(source, state);
+                }
+
+                const triggerPressed = Boolean(gamepad.buttons[0] && gamepad.buttons[0].pressed);
+                const gripPressed = Boolean(gamepad.buttons[1] && gamepad.buttons[1].pressed);
+                if (triggerPressed && !state.trigger) requestAttack();
+                if (gripPressed && !state.grip) requestAttack();
+                state.trigger = triggerPressed;
+                state.grip = gripPressed;
+
+                const stickOffset = gamepad.axes.length >= 4 ? 2 : 0;
+                const stickX = gamepad.axes[stickOffset] || 0;
+                const stickY = gamepad.axes[stickOffset + 1] || 0;
+                if (source.handedness === 'left') {
+                    xrMovementX = Math.abs(stickX) > 0.15 ? stickX : 0;
+                    xrMovementY = Math.abs(stickY) > 0.15 ? stickY : 0;
+                    xrRunning = Boolean(gamepad.buttons[3] && gamepad.buttons[3].pressed);
+                } else if (source.handedness === 'right') {
+                    turnInput = Math.abs(stickX) > 0.65 ? stickX : 0;
+                }
+            }
+
+            if (turnInput !== 0 && xrTurnCooldown === 0) {
+                xrRigYaw -= Math.sign(turnInput) * Math.PI / 4;
+                xrTurnCooldown = 0.35;
+            }
         }
 
         const movementKeys = new Set(['w', 'a', 's', 'd']);

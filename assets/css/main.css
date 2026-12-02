@@ -14,6 +14,30 @@ canvas {
     display: block;
 }
 
+#vr-button {
+    position: fixed;
+    right: 18px;
+    bottom: 18px;
+    z-index: 20;
+    border: 1px solid rgba(98, 189, 255, 0.8);
+    border-radius: 8px;
+    padding: 12px 18px;
+    background: rgba(7, 14, 32, 0.92);
+    color: #ffffff;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+#vr-button:not(:disabled):hover {
+    background: #14618a;
+}
+
+#vr-button:disabled {
+    opacity: 0.72;
+    cursor: not-allowed;
+}
+
 /* ================================
    🔝 NAVBAR (Glass + Glow)
 ================================ */
@@ -155,6 +179,11 @@ a:hover {
     #info {
         font-size: 12px;
         top: 60px;
+    }
+
+    #vr-button {
+        right: 12px;
+        bottom: 12px;
     }
 
     .custom-footer {
