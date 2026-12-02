@@ -1,2 +1,3 @@
 
 *.fbx
+!assets/models/fbx/police.fbx
