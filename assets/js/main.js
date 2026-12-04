@@ -134,6 +134,7 @@
         const maxCameraPitch = 0.7;
         let cameraYaw = 0;
         let cameraPitch = 0;
+        let xrHeadBaseHeight = null;
         let xrRunning = false;
         let xrMovementX = 0;
         let xrMovementY = 0;
@@ -366,6 +367,7 @@
             }
 
             renderer.xr.addEventListener('sessionstart', () => {
+                xrHeadBaseHeight = null;
                 camera.zoom = 1;
                 camera.updateProjectionMatrix();
                 if (playerVisual) playerVisual.visible = false;
@@ -374,6 +376,7 @@
                 xrMovementX = 0;
                 xrMovementY = 0;
                 xrRunning = false;
+                xrHeadBaseHeight = null;
                 pressedKeys.clear();
                 camera.zoom = 3;
                 camera.updateProjectionMatrix();
@@ -1321,7 +1324,7 @@
 
         //
 
-        function animate() {
+        function animate(time, xrFrame) {
 
             timer.update();
 
@@ -1354,7 +1357,7 @@
 
                     if (!isPlayerDead) updatePlayerMeleeAttacks();
                 }
-                updateFollowCamera(delta);
+                updateFollowCamera(delta, xrFrame);
             }
 
             updatePoliceAI(delta);
@@ -2010,13 +2013,23 @@
             });
         }
 
-        function updateFollowCamera(delta) {
+        function updateFollowCamera(delta, xrFrame) {
             cameraRig.position.copy(playerAnchor.position);
             if (renderer.xr.isPresenting) {
                 cameraRig.rotation.set(0, 0, 0, 'YXZ');
                 cameraMotion.position.set(0, 0, 0);
                 cameraMotion.rotation.set(0, 0, 0);
-                camera.position.set(0, modelSize.y * 0.88, 0);
+                const referenceSpace = renderer.xr.getReferenceSpace();
+                const viewerPose = xrFrame && referenceSpace
+                    ? xrFrame.getViewerPose(referenceSpace)
+                    : null;
+                if (viewerPose) {
+                    if (xrHeadBaseHeight === null) {
+                        xrHeadBaseHeight = viewerPose.transform.position.y;
+                    }
+                    cameraRig.position.y += modelSize.y * 0.94 - xrHeadBaseHeight;
+                }
+                camera.position.set(0, 0, 0);
                 return;
             }
 
