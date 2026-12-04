@@ -128,6 +128,7 @@
         const pressedKeys = new Set();
         const walkSpeed = 9;
         const runSpeed = 20;
+        const xrRunSpeed = 26;
         const turnSpeed = 6;
         const mouseSensitivity = 0.0025;
         const minCameraPitch = -0.5;
@@ -230,7 +231,7 @@
                 ['Correr', 'Shift'],
                 ['Pegar', 'K'],
                 ['Moverte en VR', 'Joystick izquierdo'],
-                ['Correr en VR', 'Pulsar joystick izquierdo'],
+                ['Correr en VR', 'Pulsar joystick izquierdo o botón X'],
                 ['Atacar en VR', 'Gatillo; agarre para encadenar golpe'],
                 ['Visión en VR', 'La cámara sigue la cabeza']
             ]) {
@@ -1346,7 +1347,10 @@
                                 ? xrRunning
                                 : pressedKeys.has('shift');
                             manualAnimation = false;
-                            movePlayer(direction, (running ? runSpeed : walkSpeed) * delta);
+                            const movementSpeed = renderer.xr.isPresenting
+                                ? (running ? xrRunSpeed : walkSpeed)
+                                : (running ? runSpeed : walkSpeed);
+                            movePlayer(direction, movementSpeed * delta);
                             targetRotation.setFromAxisAngle(upAxis, Math.atan2(direction.x, direction.z));
                             playerAnchor.quaternion.rotateTowards(targetRotation, turnSpeed * delta);
                             playAnimation(running ? 'Run' : 'Mutant_Walking');
@@ -2161,7 +2165,9 @@
                 readXRThumbstick(gamepad, xrStick);
                 xrMovementX = xrStick.x;
                 xrMovementY = xrStick.y;
-                xrRunning = Boolean(gamepad.buttons[3] && gamepad.buttons[3].pressed);
+                xrRunning = [2, 3, 4].some(index =>
+                    Boolean(gamepad.buttons[index] && gamepad.buttons[index].pressed)
+                );
             }
         }
 
